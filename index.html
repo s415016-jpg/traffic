@@ -1,0 +1,1622 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <meta name="description" content="車流目標標示、合歡山霧況估算與路口闖紅燈疑似事件辨識。">
+  <title>即時影像分析｜車流、霧況與號誌</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      background: #0b1220;
+      color: #eef4ff;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+      --muted: #91a1bb;
+      --line: rgba(165, 187, 221, .15);
+      --accent: #72e0c1;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      min-width: 320px;
+      min-height: 100vh;
+      margin: 0;
+      background:
+        radial-gradient(ellipse at 50% -18%, rgba(52, 109, 153, .28), transparent 54%),
+        #0b1220;
+    }
+
+    a { color: inherit; }
+
+    .topbar {
+      height: 76px;
+      padding: 0 clamp(20px, 5vw, 76px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--line);
+      background: rgba(9, 16, 29, .68);
+    }
+
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-mark {
+      width: 38px;
+      height: 38px;
+      display: grid;
+      place-items: center;
+      color: #081b20;
+      background: var(--accent);
+      border-radius: 12px;
+      box-shadow: 0 0 28px rgba(114, 224, 193, .18);
+    }
+    .brand-mark svg { width: 21px; height: 21px; }
+    .brand-name { font-size: 14px; font-weight: 700; letter-spacing: .04em; }
+    .brand-caption { margin-top: 3px; color: var(--muted); font-size: 11px; letter-spacing: .08em; }
+
+    .topbar-note {
+      color: #a9b7cb;
+      font-size: 12px;
+      letter-spacing: .08em;
+    }
+
+    main {
+      width: min(1080px, calc(100% - 40px));
+      margin: 0 auto;
+      padding: clamp(40px, 7vw, 76px) 0 56px;
+    }
+
+    .intro { margin-bottom: 25px; }
+    .eyebrow {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin: 0 0 13px;
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+    .eyebrow::before {
+      width: 22px;
+      height: 1px;
+      content: "";
+      background: var(--accent);
+      opacity: .75;
+    }
+    h1 {
+      margin: 0;
+      font-size: clamp(27px, 4vw, 40px);
+      line-height: 1.25;
+      letter-spacing: .015em;
+    }
+    .subtitle { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+
+    .player-card {
+      overflow: hidden;
+      border: 1px solid rgba(170, 192, 225, .18);
+      border-radius: 20px;
+      background: #111b2b;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, .34), 0 1px 0 rgba(255, 255, 255, .04) inset;
+    }
+
+    .player-head {
+      min-height: 58px;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    .camera-id { color: #c8d3e5; font-size: 12px; font-weight: 600; letter-spacing: .05em; }
+    .live-state { display: inline-flex; align-items: center; gap: 8px; color: #aab8cc; font-size: 11px; }
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #e8a767;
+      box-shadow: 0 0 10px rgba(232, 167, 103, .5);
+    }
+    .live-state[data-state="live"] .live-dot { background: #61e1ae; box-shadow: 0 0 10px rgba(97, 225, 174, .62); }
+    .live-state[data-state="error"] .live-dot { background: #ff7a7a; box-shadow: 0 0 10px rgba(255, 122, 122, .5); }
+
+    .video-wrap {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      background: #05090f;
+    }
+    video { display: block; width: 100%; height: 100%; object-fit: contain; }
+    .detection-canvas {
+      position: absolute;
+      z-index: 2;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .video-shade {
+      position: absolute;
+      z-index: 1;
+      inset: 0;
+      pointer-events: none;
+      background: linear-gradient(180deg, rgba(4, 9, 17, .22), transparent 18%, transparent 72%, rgba(4, 9, 17, .28));
+    }
+
+    .detect-bar {
+      min-height: 66px;
+      padding: 13px 18px 15px;
+      border-top: 1px solid var(--line);
+      background: rgba(8, 15, 27, .46);
+    }
+    .detect-toolbar, .detect-info, .detect-actions { display: flex; align-items: center; gap: 11px; }
+    .detect-toolbar { justify-content: space-between; }
+    .ai-mark {
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      border: 1px solid rgba(114, 224, 193, .24);
+      border-radius: 10px;
+      color: var(--accent);
+      background: rgba(114, 224, 193, .08);
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: .04em;
+    }
+    .detect-title { font-size: 12px; font-weight: 650; }
+    .detect-status { margin-top: 4px; color: var(--muted); font-size: 10px; }
+    .detect-status[data-state="error"] { color: #ff9b9b; }
+    .object-counts {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .object-count {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 7px;
+      border: 1px solid rgba(175, 197, 230, .14);
+      border-radius: 8px;
+      color: #a8b7cc;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+    .object-count::before { width: 6px; height: 6px; content: ""; border-radius: 50%; background: var(--object-color); }
+    .object-count strong { color: var(--object-color); font-size: 13px; font-variant-numeric: tabular-nums; }
+    .object-count.car { --object-color: #72e0c1; }
+    .object-count.motorcycle { --object-color: #60a5fa; }
+    .object-count.person { --object-color: #fb7185; }
+    .detect-toggle { min-width: 100px; }
+    .detect-toggle:disabled { cursor: wait; opacity: .58; }
+    .detector-settings {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 15px 24px;
+      margin-top: 13px;
+      padding-top: 13px;
+      border-top: 1px solid rgba(165, 187, 221, .1);
+    }
+    .setting-group { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .setting-title, .setting-group legend { padding: 0; color: #91a1bb; font-size: 10px; font-weight: 650; white-space: nowrap; }
+    .filter-set, .color-set { display: flex; align-items: center; gap: 10px; margin: 0; padding: 0; border: 0; }
+    .filter-options, .color-options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .filter-option, .color-option { display: inline-flex; align-items: center; gap: 6px; color: #c4d0e1; font-size: 10px; white-space: nowrap; cursor: pointer; }
+    .filter-option input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+    .color-option input[type="color"] { width: 23px; height: 23px; padding: 2px; border: 1px solid rgba(175, 197, 230, .24); border-radius: 6px; background: #101a2b; cursor: pointer; }
+    .confidence-control { display: inline-flex; align-items: center; gap: 8px; }
+    .confidence-control input[type="range"] { width: 116px; accent-color: var(--accent); cursor: pointer; }
+    .confidence-value { min-width: 37px; color: #e5fff6; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+    .player-foot {
+      min-height: 68px;
+      padding: 13px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .foot-copy { min-width: 0; }
+    .foot-title { font-size: 13px; font-weight: 650; }
+    .foot-detail { margin-top: 5px; color: var(--muted); font-size: 11px; }
+    .actions { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+    .button, .source-link {
+      min-height: 38px;
+      padding: 0 13px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border: 1px solid rgba(175, 197, 230, .2);
+      border-radius: 10px;
+      color: #e3ecf8;
+      background: rgba(255, 255, 255, .035);
+      font: inherit;
+      font-size: 12px;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background .18s ease, border-color .18s ease, transform .18s ease;
+    }
+    .button:hover, .source-link:hover { background: rgba(255, 255, 255, .09); border-color: rgba(175, 197, 230, .36); }
+    .button:active, .source-link:active { transform: translateY(1px); }
+    .button svg, .source-link svg { width: 15px; height: 15px; }
+    .source-link { color: #091a1a; border-color: transparent; background: var(--accent); font-weight: 700; }
+    .source-link:hover { background: #8cebd0; border-color: transparent; }
+
+    .source-note {
+      margin: 19px 2px 0;
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      color: #7f8da5;
+      font-size: 11px;
+      line-height: 1.7;
+    }
+    .source-note a { color: #9eafc8; text-underline-offset: 3px; }
+    .tech-tag { white-space: nowrap; color: #72829b; letter-spacing: .1em; }
+
+    .feature-tabs {
+      display: flex;
+      gap: 6px;
+      width: fit-content;
+      max-width: 100%;
+      margin: 0 0 30px;
+      padding: 5px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: rgba(10, 18, 32, .72);
+    }
+    .feature-tab {
+      min-height: 42px;
+      padding: 0 17px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      color: #9aabc2;
+      background: transparent;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 650;
+      cursor: pointer;
+      transition: color .18s ease, background .18s ease, border-color .18s ease;
+    }
+    .feature-tab:hover { color: #e4eefb; }
+    .feature-tab[aria-selected="true"] {
+      color: #d9fff2;
+      border-color: rgba(114, 224, 193, .2);
+      background: rgba(114, 224, 193, .1);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, .12);
+    }
+    .feature-panel[hidden] { display: none !important; }
+
+    .embed-frame {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: #05090f;
+    }
+    .fog-analysis {
+      padding: 18px;
+      border-top: 1px solid var(--line);
+      background: rgba(8, 15, 27, .46);
+    }
+    .fog-overview {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .fog-emblem {
+      width: 42px;
+      height: 42px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      border: 1px solid rgba(160, 186, 215, .2);
+      border-radius: 13px;
+      color: #cbd5e1;
+      background: rgba(148, 163, 184, .09);
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .fog-heading { min-width: 0; flex: 1; }
+    .fog-heading-title { color: #c6d3e6; font-size: 11px; font-weight: 700; letter-spacing: .1em; }
+    .fog-verdict { margin-top: 5px; color: #c6d3e6; font-size: 17px; font-weight: 700; }
+    .fog-verdict[data-state="clear"] { color: #72e0c1; }
+    .fog-verdict[data-state="watch"] { color: #f5cb78; }
+    .fog-verdict[data-state="fog"] { color: #a5c9ff; }
+    .fog-verdict[data-state="error"] { color: #ff9b9b; }
+    .fog-refresh { flex: 0 0 auto; }
+    .fog-metric { margin: 17px 0 0 54px; }
+    .fog-scoreline { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; color: #91a1bb; font-size: 11px; }
+    .fog-scoreline strong { color: #eff6ff; font-size: 15px; font-variant-numeric: tabular-nums; }
+    .fog-meter {
+      height: 7px;
+      overflow: hidden;
+      margin-top: 8px;
+      border-radius: 99px;
+      background: rgba(150, 171, 201, .16);
+    }
+    .fog-meter-fill {
+      display: block;
+      width: 0;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, #72e0c1 0%, #f5cb78 62%, #88b7ff 100%);
+      transition: width .35s ease;
+    }
+    .fog-details {
+      display: grid;
+      grid-template-columns: minmax(150px, 230px) 1fr;
+      gap: 17px;
+      align-items: center;
+      margin: 18px 0 0 54px;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+    }
+    .fog-snapshot-frame {
+      overflow: hidden;
+      aspect-ratio: 16 / 9;
+      border: 1px solid rgba(175, 197, 230, .15);
+      border-radius: 10px;
+      background: #060b13;
+    }
+    .fog-snapshot-frame img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .fog-copy { color: #8e9db4; font-size: 10px; line-height: 1.7; }
+    .fog-copy p { margin: 7px 0 0; }
+    .fog-updated { color: #bcc8d9; font-size: 11px; }
+    .fog-source-note { margin-top: 19px; }
+    .redlight-analysis { padding: 17px 18px; border-top: 1px solid var(--line); background: rgba(8, 15, 27, .46); }
+    .redlight-state-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .redlight-state-label { color: #91a1bb; font-size: 11px; }
+    .redlight-state-value { display: inline-flex; align-items: center; gap: 7px; padding: 6px 9px; border: 1px solid rgba(165, 187, 221, .16); border-radius: 9px; color: #aab8cc; background: rgba(255,255,255,.025); font-size: 11px; font-weight: 650; }
+    .redlight-state-value::before { width: 7px; height: 7px; content: ""; border-radius: 50%; background: #7c8ca5; }
+    .redlight-state-value[data-state="red"] { color: #ffc2c2; border-color: rgba(248, 113, 113, .3); background: rgba(248, 113, 113, .08); }
+    .redlight-state-value[data-state="red"]::before { background: #fb5555; box-shadow: 0 0 10px rgba(251, 85, 85, .7); }
+    .redlight-state-value[data-state="ready"] { color: #b8f2d9; border-color: rgba(114, 224, 193, .2); }
+    .redlight-state-value[data-state="ready"]::before { background: #72e0c1; }
+    .redlight-status { flex: 1 1 240px; color: #c4d0e1; font-size: 11px; line-height: 1.6; }
+    .redlight-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-top: 14px; }
+    .redlight-controls .button { min-height: 34px; font-size: 11px; }
+    .redlight-controls .button:disabled { cursor: not-allowed; opacity: .5; }
+    .direction-control { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; color: #91a1bb; font-size: 10px; }
+    .direction-control select { min-height: 34px; padding: 0 9px; border: 1px solid rgba(175, 197, 230, .2); border-radius: 9px; color: #e3ecf8; background: #111b2b; font: inherit; }
+    .redlight-help { margin: 12px 0 0; color: #7f8da5; font-size: 10px; line-height: 1.7; }
+    .redlight-events { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(165, 187, 221, .1); }
+    .redlight-events-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #c6d3e6; font-size: 11px; font-weight: 650; }
+    .redlight-event-count { color: #91a1bb; font-size: 10px; font-variant-numeric: tabular-nums; }
+    .redlight-event-list { display: grid; gap: 6px; max-height: 160px; overflow: auto; margin: 10px 0 0; padding: 0; list-style: none; }
+    .redlight-event { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 1px solid rgba(251, 113, 133, .16); border-radius: 9px; color: #fbd4d9; background: rgba(251, 113, 133, .055); font-size: 10px; }
+    .redlight-event time { color: #aab8cc; font-variant-numeric: tabular-nums; }
+    .redlight-empty { color: #7f8da5; font-size: 10px; }
+    .detection-canvas.calibrating { pointer-events: auto; cursor: crosshair; }
+
+    @media (max-width: 640px) {
+      .topbar { height: 66px; padding: 0 20px; }
+      .topbar-note { display: none; }
+      main { width: min(100% - 28px, 1080px); padding-top: 42px; }
+      .intro { margin-bottom: 19px; }
+      .player-card { border-radius: 15px; }
+      .player-head { min-height: 52px; padding: 0 13px; }
+      .detect-bar { padding: 12px 13px; }
+      .detect-toolbar { align-items: flex-start; flex-direction: column; }
+      .detect-actions { max-width: 100%; flex-wrap: wrap; }
+      .detector-settings { align-items: flex-start; flex-direction: column; gap: 13px; }
+      .setting-group { align-items: flex-start; flex-direction: column; gap: 7px; }
+      .filter-set, .color-set { align-items: flex-start; flex-direction: column; gap: 7px; }
+      .confidence-control input[type="range"] { width: min(54vw, 200px); }
+      .detect-toggle { min-width: 95px; }
+      .player-foot { align-items: flex-start; flex-direction: column; padding: 14px; }
+      .actions { width: 100%; }
+      .button, .source-link { flex: 1; }
+      .source-note { flex-direction: column; gap: 5px; margin-top: 15px; }
+      .feature-tabs { width: 100%; margin-bottom: 23px; }
+      .feature-tab { flex: 1; padding: 0 10px; }
+      .fog-analysis { padding: 14px; }
+      .fog-metric, .fog-details { margin-left: 0; }
+      .fog-details { grid-template-columns: minmax(0, 1fr); }
+      .fog-snapshot-frame { max-width: 300px; }
+      .fog-refresh { padding: 0 10px; }
+      .redlight-analysis { padding: 14px; }
+      .redlight-controls { align-items: stretch; }
+      .redlight-controls .button { flex: 1 1 42%; }
+      .direction-control { width: 100%; margin-left: 0; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand" aria-label="路況即時影像">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 7.5h3l1.6-2h6.8l1.6 2h3A1.5 1.5 0 0 1 21.5 9v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5Z"/>
+          <circle cx="12" cy="13" r="3.4"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-name">路口即時影像</div>
+        <div class="brand-caption">LIVE CAMERA · AI VISION</div>
+      </div>
+    </div>
+    <div class="topbar-note">LIVE CAMERA · TRAFFIC / FOG / SIGNAL</div>
+  </header>
+
+  <main>
+    <nav class="feature-tabs" role="tablist" aria-label="影像分析功能">
+      <button class="feature-tab" id="vehicle-tab" type="button" role="tab" aria-selected="true" aria-controls="vehicle-panel">01　車流目標</button>
+      <button class="feature-tab" id="fog-tab" type="button" role="tab" aria-selected="false" aria-controls="fog-panel" tabindex="-1">02　起霧辨識</button>
+      <button class="feature-tab" id="violation-tab" type="button" role="tab" aria-selected="false" aria-controls="violation-panel" tabindex="-1">03　闖紅燈</button>
+    </nav>
+
+    <div class="feature-panel" id="vehicle-panel" role="tabpanel" aria-labelledby="vehicle-tab">
+    <section class="intro" aria-labelledby="page-title">
+      <p class="eyebrow">臺北市 · 道路監視器</p>
+      <h1 id="page-title">松仁路 × 松壽路</h1>
+      <p class="subtitle">台北市道路 134　／　臺北市信義區</p>
+    </section>
+
+    <section class="player-card" aria-label="松仁路與松壽路即時影像播放器">
+      <div class="player-head">
+        <span class="camera-id">TPE · 000134</span>
+        <span class="live-state" id="live-state" data-state="connecting" role="status" aria-live="polite">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span id="status-text">正在連線</span>
+        </span>
+      </div>
+      <div class="video-wrap">
+        <video id="camera" controls autoplay muted playsinline preload="auto" poster="https://c01.twipcam.com/cam/snapshot/tpe-000134.jpg" aria-label="台北市道路 134 即時影像"></video>
+        <canvas class="detection-canvas" id="detection-canvas" aria-hidden="true"></canvas>
+        <div class="video-shade" aria-hidden="true"></div>
+      </div>
+      <div class="detect-bar">
+        <div class="detect-toolbar">
+          <div class="detect-info">
+            <span class="ai-mark" aria-hidden="true">AI</span>
+            <div>
+              <div class="detect-title">即時目標辨識</div>
+              <div class="detect-status" id="detector-status" data-state="loading" role="status" aria-live="polite">正在載入辨識模型…</div>
+            </div>
+          </div>
+          <div class="detect-actions">
+            <div class="object-counts" aria-label="目前影像辨識數量" aria-live="polite">
+              <span class="object-count car">汽車 <strong id="car-count">—</strong></span>
+              <span class="object-count motorcycle">機車 <strong id="motorcycle-count">—</strong></span>
+              <span class="object-count person">行人 <strong id="person-count">—</strong></span>
+            </div>
+            <button class="button detect-toggle" id="toggle-detection" type="button" aria-pressed="true" disabled>載入中…</button>
+          </div>
+        </div>
+        <div class="detector-settings" aria-label="辨識設定">
+          <fieldset class="setting-group filter-set">
+            <legend>辨識目標</legend>
+            <div class="filter-options">
+              <label class="filter-option"><input class="target-filter" type="checkbox" data-class="car" checked><span>汽車</span></label>
+              <label class="filter-option"><input class="target-filter" type="checkbox" data-class="motorcycle" checked><span>機車</span></label>
+              <label class="filter-option"><input class="target-filter" type="checkbox" data-class="person" checked><span>行人</span></label>
+            </div>
+          </fieldset>
+          <div class="setting-group">
+            <span class="setting-title">最低辨識度</span>
+            <label class="confidence-control" for="confidence-threshold">
+              <input id="confidence-threshold" type="range" min="20" max="90" step="5" value="40" aria-label="最低辨識度">
+              <output class="confidence-value" id="confidence-value" for="confidence-threshold">40%</output>
+            </label>
+          </div>
+          <fieldset class="setting-group color-set">
+            <legend>標示顏色</legend>
+            <div class="color-options">
+              <label class="color-option" for="color-car"><input type="color" id="color-car" value="#72e0c1"><span>汽車</span></label>
+              <label class="color-option" for="color-motorcycle"><input type="color" id="color-motorcycle" value="#60a5fa"><span>機車</span></label>
+              <label class="color-option" for="color-person"><input type="color" id="color-person" value="#fb7185"><span>行人</span></label>
+            </div>
+          </fieldset>
+        </div>
+      </div>
+      <div class="player-foot">
+        <div class="foot-copy">
+          <div class="foot-title">松仁松壽</div>
+          <div class="foot-detail">影像來源：台北市政府　·　預設靜音，可在播放器開啟聲音</div>
+        </div>
+        <div class="actions">
+          <button class="button" id="reconnect" type="button" title="重新連線至即時影像">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.4-3"/></svg>
+            重新連線
+          </button>
+          <a class="source-link" href="https://www.twipcam.com/cam/tpe-000134" target="_blank" rel="noopener noreferrer">
+            原始影像頁
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <div class="source-note">
+      <span>影像串流由 twipcam 提供；汽車、機車與行人框由瀏覽器即時辨識，遠處或遮擋目標可能漏標。</span>
+      <span class="tech-tag">HLS · AI VISION</span>
+    </div>
+    </div>
+
+    <div class="feature-panel" id="fog-panel" role="tabpanel" aria-labelledby="fog-tab" hidden>
+      <section class="intro" aria-labelledby="fog-page-title">
+        <p class="eyebrow">南投縣 · 台14甲線</p>
+        <h1 id="fog-page-title">合歡山武嶺亭</h1>
+        <p class="subtitle">31K+500　／　南投縣仁愛鄉　／　海拔 3,275 公尺</p>
+      </section>
+
+      <section class="player-card" aria-label="合歡山武嶺亭即時影像與起霧辨識">
+        <div class="player-head">
+          <span class="camera-id">T14A · 31K+500</span>
+          <span class="live-state" data-state="live"><span class="live-dot" aria-hidden="true"></span><span>YouTube 直播</span></span>
+        </div>
+        <div class="video-wrap">
+          <iframe class="embed-frame" id="fog-video" title="台14甲線 31K+500 合歡山武嶺亭即時影像" data-src="https://www.youtube.com/embed/2lVMTs_Fj0M?autoplay=1&amp;mute=1&amp;playsinline=1" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+        </div>
+        <div class="fog-analysis" aria-live="polite">
+          <div class="fog-overview">
+            <span class="fog-emblem" aria-hidden="true">霧</span>
+            <div class="fog-heading">
+              <div class="fog-heading-title">即時影像霧況</div>
+              <div class="fog-verdict" id="fog-verdict" data-state="loading">等待影像分析</div>
+            </div>
+            <button class="button fog-refresh" id="fog-refresh" type="button">立即分析</button>
+          </div>
+          <div class="fog-metric">
+            <div class="fog-scoreline"><span>影像霧化指數</span><strong><span id="fog-score">—</span><span> / 100</span></strong></div>
+            <div class="fog-meter" id="fog-meter" role="progressbar" aria-label="影像霧化指數" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span class="fog-meter-fill" id="fog-meter-fill"></span></div>
+          </div>
+          <div class="fog-details">
+            <div class="fog-snapshot-frame"><img id="fog-snapshot-preview" alt="交通部公路局武嶺亭即時影像快照"></div>
+            <div class="fog-copy">
+              <div class="fog-updated" id="fog-updated">尚未取得快照</div>
+              <p>霧況每 10 秒使用同一鏡頭的公路局即時快照分析一次。</p>
+              <p>指數依影像對比、亮度與色彩估算，不是經校準的機率；陰天、夜間或逆光可能影響結果，請以現場狀況為準。</p>
+            </div>
+          </div>
+        </div>
+        <div class="player-foot">
+          <div class="foot-copy">
+            <div class="foot-title">台14甲線 31K+500 · 合歡山武嶺亭</div>
+            <div class="foot-detail">影像來源：交通部公路局</div>
+          </div>
+          <div class="actions">
+            <a class="source-link" href="https://www.twipcam.com/cam/t14a-31k-500" target="_blank" rel="noopener noreferrer">
+              原始影像頁
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <div class="source-note fog-source-note">
+        <span>YouTube 直播無法由外部頁面讀取影格；霧況辨識改用公路局同鏡頭快照，因此不是逐影格分析。</span>
+        <span class="tech-tag">SNAPSHOT · 10 SEC</span>
+      </div>
+    </div>
+
+    <div class="feature-panel" id="violation-panel" role="tabpanel" aria-labelledby="violation-tab" hidden>
+      <section class="intro" aria-labelledby="violation-page-title">
+        <p class="eyebrow">桃園市 · 中壢區</p>
+        <h1 id="violation-page-title">環中東路 × 中山東路</h1>
+        <p class="subtitle">桃園市道路 CCTV010　／　即時號誌與車輛越線分析</p>
+      </section>
+
+      <section class="player-card" aria-label="桃園市中壢區路口即時影像與疑似闖紅燈辨識">
+        <div class="player-head">
+          <span class="camera-id">TAO · CCTV010</span>
+          <span class="live-state" id="violation-live-state" data-state="connecting" role="status" aria-live="polite">
+            <span class="live-dot" aria-hidden="true"></span><span id="violation-live-text">等待影像</span>
+          </span>
+        </div>
+        <div class="video-wrap">
+          <video id="violation-video" controls muted playsinline preload="none" crossorigin="anonymous" poster="https://c01.twipcam.com/cam/snapshot/tao-000010.jpg" aria-label="桃園市道路 CCTV010 環中東路與中山東路即時影像"></video>
+          <canvas class="detection-canvas" id="violation-canvas" aria-hidden="true"></canvas>
+          <div class="video-shade" aria-hidden="true"></div>
+        </div>
+        <div class="redlight-analysis">
+          <div class="redlight-state-row">
+            <span class="redlight-state-label">選定號誌狀態</span>
+            <span class="redlight-state-value" id="signal-state" data-state="idle">尚未校準</span>
+            <span class="redlight-status" id="redlight-status" role="status" aria-live="polite">先框選號誌燈，再標記停止線與越線方向。</span>
+          </div>
+          <div class="redlight-controls" aria-label="闖紅燈辨識設定">
+            <button class="button" id="set-signal-area" type="button">設定號誌區域</button>
+            <button class="button" id="set-stop-line" type="button">設定停止線</button>
+            <label class="direction-control" for="crossing-direction">越線方向
+              <select id="crossing-direction">
+                <option value="either">兩個方向</option>
+                <option value="positive-to-negative">線的正側 → 負側</option>
+                <option value="negative-to-positive">線的負側 → 正側</option>
+              </select>
+            </label>
+            <button class="button" id="clear-redlight-setup" type="button">清除設定</button>
+            <button class="button" id="toggle-redlight-monitor" type="button" aria-pressed="false" disabled>開始監測</button>
+          </div>
+          <p class="redlight-help">等直播畫面出現後再校準：拖曳框住一顆號誌燈的燈面，再點停止線兩端。沿 A→B 看，畫面右側為正側、左側為負側；建議一次設定一個行進方向。只有畫面疑似紅燈時車輛越線，才列為「疑似事件」。</p>
+          <div class="redlight-events">
+            <div class="redlight-events-head"><span>最近疑似闖紅燈事件</span><span class="redlight-event-count" id="redlight-event-count">0 筆</span></div>
+            <ol class="redlight-event-list" id="redlight-event-list" aria-live="polite"><li class="redlight-empty" id="redlight-empty">監測開始後，事件會顯示在這裡。</li></ol>
+          </div>
+        </div>
+        <div class="player-foot">
+          <div class="foot-copy">
+            <div class="foot-title">桃園市道路 CCTV010 · 中壢區</div>
+            <div class="foot-detail">影像來源：桃園市政府　·　闖紅燈結果為影像分析提示</div>
+          </div>
+          <div class="actions">
+            <button class="button" id="reconnect-violation" type="button">重新連線</button>
+            <a class="source-link" href="https://www.twipcam.com/cam/tao-000010" target="_blank" rel="noopener noreferrer">原始影像頁</a>
+          </div>
+        </div>
+      </section>
+
+      <div class="source-note">
+        <span>此鏡頭需先校準號誌區域、停止線與行進方向。低解析、遮擋、夜間或號誌角度可能影響判讀；提示不能作為交通裁罰證據。</span>
+        <span class="tech-tag">HLS · ROI · LINE CROSSING</span>
+      </div>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.6.15/dist/hls.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+  <script>
+    (() => {
+      const streamUrl = 'https://jtmctrafficcctv2.gov.taipei/NVR/86104b6f-41b6-433b-9086-8736467eb5bf/live.m3u8';
+      const video = document.getElementById('camera');
+      const canvas = document.getElementById('detection-canvas');
+      const context = canvas.getContext('2d');
+      const status = document.getElementById('live-state');
+      const statusText = document.getElementById('status-text');
+      const reconnectButton = document.getElementById('reconnect');
+      const vehiclePanel = document.getElementById('vehicle-panel');
+      const detectorStatus = document.getElementById('detector-status');
+      const countElements = {
+        car: document.getElementById('car-count'),
+        motorcycle: document.getElementById('motorcycle-count'),
+        person: document.getElementById('person-count')
+      };
+      const countBadges = {
+        car: document.querySelector('.object-count.car'),
+        motorcycle: document.querySelector('.object-count.motorcycle'),
+        person: document.querySelector('.object-count.person')
+      };
+      const toggleDetectionButton = document.getElementById('toggle-detection');
+      const targetFilters = [...document.querySelectorAll('.target-filter')];
+      const confidenceThreshold = document.getElementById('confidence-threshold');
+      const confidenceValue = document.getElementById('confidence-value');
+      const colorInputs = {
+        car: document.getElementById('color-car'),
+        motorcycle: document.getElementById('color-motorcycle'),
+        person: document.getElementById('color-person')
+      };
+      let hls = null;
+      let detector = null;
+      let detectionEnabled = true;
+      let detectionTimer = null;
+      let currentObjects = [];
+      let latestPredictions = [];
+      window.cameraObjectDetector = null;
+
+      function setDetectorStatus(message, state = 'ready') {
+        detectorStatus.textContent = message;
+        detectorStatus.dataset.state = state;
+      }
+
+      function updateCounts(objects, paused = false) {
+        const counts = { car: 0, motorcycle: 0, person: 0 };
+        for (const object of objects) counts[object.class] += 1;
+        for (const [className, element] of Object.entries(countElements)) {
+          element.textContent = paused ? '—' : String(counts[className]);
+        }
+      }
+
+      function selectedClasses() {
+        return new Set(targetFilters.filter(input => input.checked).map(input => input.dataset.class));
+      }
+
+      function colorText(hex) {
+        const value = Number.parseInt(hex.slice(1), 16);
+        const red = (value >> 16) & 255;
+        const green = (value >> 8) & 255;
+        const blue = value & 255;
+        return (red * 299 + green * 587 + blue * 114) / 1000 > 150 ? '#08121d' : '#ffffff';
+      }
+
+      function colorBackground(hex) {
+        const value = Number.parseInt(hex.slice(1), 16);
+        const red = (value >> 16) & 255;
+        const green = (value >> 8) & 255;
+        const blue = value & 255;
+        return `rgba(${red}, ${green}, ${blue}, .9)`;
+      }
+
+      function updateDetectionColors() {
+        for (const [className, input] of Object.entries(colorInputs)) {
+          countBadges[className].style.setProperty('--object-color', input.value);
+        }
+        drawObjects(currentObjects);
+      }
+
+      function renderFilteredPredictions() {
+        const enabledClasses = selectedClasses();
+        const minimumScore = Number(confidenceThreshold.value) / 100;
+        currentObjects = latestPredictions.filter(item => enabledClasses.has(item.class) && item.score >= minimumScore);
+        drawObjects(currentObjects);
+        if (!detectionEnabled) return;
+        if (!enabledClasses.size) {
+          setDetectorStatus('請至少選擇一種辨識目標');
+        } else {
+          setDetectorStatus(`辨識中 · 最低辨識度 ${confidenceThreshold.value}%`);
+        }
+      }
+
+      function drawObjects(objects) {
+        const rect = canvas.getBoundingClientRect();
+        const ratio = Math.min(window.devicePixelRatio || 1, 2);
+        const pixelWidth = Math.max(1, Math.round(rect.width * ratio));
+        const pixelHeight = Math.max(1, Math.round(rect.height * ratio));
+        if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+          canvas.width = pixelWidth;
+          canvas.height = pixelHeight;
+        }
+        context.setTransform(ratio, 0, 0, ratio, 0, 0);
+        context.clearRect(0, 0, rect.width, rect.height);
+
+        if (!video.videoWidth || !video.videoHeight) return;
+        const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight);
+        const offsetX = (rect.width - video.videoWidth * scale) / 2;
+        const offsetY = (rect.height - video.videoHeight * scale) / 2;
+        context.font = '600 12px Inter, "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+        context.lineJoin = 'round';
+
+        const styles = {
+          car: { label: '汽車', color: colorInputs.car.value },
+          motorcycle: { label: '機車', color: colorInputs.motorcycle.value },
+          person: { label: '行人', color: colorInputs.person.value }
+        };
+        for (const object of objects) {
+          const style = styles[object.class];
+          if (!style) continue;
+          const [sourceX, sourceY, sourceWidth, sourceHeight] = object.bbox;
+          const x = offsetX + sourceX * scale;
+          const y = offsetY + sourceY * scale;
+          const width = sourceWidth * scale;
+          const height = sourceHeight * scale;
+          const label = `${style.label} ${Math.round(object.score * 100)}%`;
+          const labelWidth = context.measureText(label).width + 14;
+          const labelHeight = 22;
+          const labelY = Math.max(offsetY, y - labelHeight);
+
+          context.strokeStyle = style.color;
+          context.lineWidth = 2;
+          context.shadowColor = 'rgba(0, 0, 0, .8)';
+          context.shadowBlur = 5;
+          context.strokeRect(x, y, width, height);
+          context.shadowBlur = 0;
+          context.fillStyle = colorBackground(style.color);
+          context.fillRect(x, labelY, labelWidth, labelHeight);
+          context.fillStyle = colorText(style.color);
+          context.fillText(label, x + 7, labelY + 15);
+        }
+        updateCounts(objects, !detectionEnabled);
+      }
+
+      function scheduleDetection(delay = 0) {
+        window.clearTimeout(detectionTimer);
+        if (detectionEnabled && !vehiclePanel.hidden && detector && selectedClasses().size) {
+          detectionTimer = window.setTimeout(detectFrame, delay);
+        }
+      }
+
+      async function detectFrame() {
+        if (!detectionEnabled || vehiclePanel.hidden || !detector || !selectedClasses().size) return;
+        if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || video.paused) {
+          scheduleDetection(500);
+          return;
+        }
+        try {
+          const predictions = await detector.detect(video, 40, 0.1);
+          if (!detectionEnabled) return;
+          latestPredictions = predictions.filter(item => ['car', 'motorcycle', 'person'].includes(item.class));
+          renderFilteredPredictions();
+        } catch (_error) {
+          setDetectorStatus('辨識暫時失敗，將重試', 'error');
+        } finally {
+          scheduleDetection(350);
+        }
+      }
+
+      async function loadDetector() {
+        try {
+          if (!window.tf || !window.cocoSsd) throw new Error('model scripts unavailable');
+          await tf.ready();
+          detector = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+          window.cameraObjectDetector = detector;
+          window.dispatchEvent(new Event('camera-detector-ready'));
+          toggleDetectionButton.disabled = false;
+          toggleDetectionButton.textContent = '暫停標示';
+          setDetectorStatus('AI 交通目標辨識已就緒');
+          scheduleDetection(0);
+        } catch (_error) {
+          window.dispatchEvent(new Event('camera-detector-error'));
+          toggleDetectionButton.disabled = true;
+          toggleDetectionButton.textContent = '無法辨識';
+          updateCounts([], true);
+          setDetectorStatus('模型載入失敗，請確認網路後重新整理', 'error');
+        }
+      }
+
+      function setDetectionEnabled(enabled) {
+        detectionEnabled = enabled;
+        toggleDetectionButton.textContent = enabled ? '暫停標示' : '啟用標示';
+        toggleDetectionButton.setAttribute('aria-pressed', String(enabled));
+        if (enabled) {
+          renderFilteredPredictions();
+          scheduleDetection(0);
+        } else {
+          window.clearTimeout(detectionTimer);
+          currentObjects = [];
+          latestPredictions = [];
+          drawObjects(currentObjects);
+          updateCounts([], true);
+          setDetectorStatus('目標標示已暫停');
+        }
+      }
+
+      function setStatus(message, state) {
+        statusText.textContent = message;
+        status.dataset.state = state;
+      }
+
+      function connect() {
+        setStatus('正在連線', 'connecting');
+        if (hls) {
+          hls.destroy();
+          hls = null;
+        }
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+
+        if (window.Hls && Hls.isSupported()) {
+          hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+          hls.loadSource(streamUrl);
+          hls.attachMedia(video);
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            video.play().catch(() => {
+              // 需要手動播放時，原生播放器仍保留播放控制。
+            });
+          });
+          hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (!data.fatal) return;
+            setStatus('串流暫時中斷', 'error');
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+              hls.startLoad();
+            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+              hls.recoverMediaError();
+            } else {
+              hls.destroy();
+              hls = null;
+            }
+          });
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          video.src = streamUrl;
+          video.load();
+          video.play().catch(() => {
+            // 需要手動播放時，原生播放器仍保留播放控制。
+          });
+        } else {
+          setStatus('此瀏覽器不支援 HLS', 'error');
+          return;
+        }
+      }
+
+      video.addEventListener('playing', () => setStatus('即時播放中', 'live'));
+      video.addEventListener('waiting', () => setStatus('正在載入畫面', 'connecting'));
+      video.addEventListener('stalled', () => setStatus('訊號暫停，正在等待', 'connecting'));
+      video.addEventListener('error', () => setStatus('無法載入影像', 'error'));
+      video.addEventListener('playing', () => scheduleDetection(0));
+      window.addEventListener('featuretabchange', event => {
+        if (event.detail.tabId === 'vehicle-tab') {
+          if (hls) {
+            hls.startLoad();
+            video.play().catch(() => {});
+          } else if (video.currentSrc || video.src) {
+            video.play().catch(() => {});
+          } else {
+            connect();
+          }
+          scheduleDetection(0);
+        } else {
+          window.clearTimeout(detectionTimer);
+          video.pause();
+          if (hls) hls.stopLoad();
+        }
+      });
+      reconnectButton.addEventListener('click', connect);
+      toggleDetectionButton.addEventListener('click', () => setDetectionEnabled(!detectionEnabled));
+      targetFilters.forEach(input => input.addEventListener('change', () => {
+        renderFilteredPredictions();
+        scheduleDetection(0);
+      }));
+      confidenceThreshold.addEventListener('input', () => {
+        confidenceValue.value = `${confidenceThreshold.value}%`;
+        confidenceValue.textContent = `${confidenceThreshold.value}%`;
+        renderFilteredPredictions();
+      });
+      Object.values(colorInputs).forEach(input => input.addEventListener('input', updateDetectionColors));
+      window.addEventListener('resize', () => drawObjects(currentObjects));
+      updateDetectionColors();
+      connect();
+      loadDetector();
+    })();
+  </script>
+  <script>
+    (() => {
+      const tabs = [...document.querySelectorAll('.feature-tab')];
+      const panels = new Map(tabs.map(tab => [tab.id, document.getElementById(tab.getAttribute('aria-controls'))]));
+      const fogTab = document.getElementById('fog-tab');
+      const fogVideo = document.getElementById('fog-video');
+      const fogRefresh = document.getElementById('fog-refresh');
+      const fogVerdict = document.getElementById('fog-verdict');
+      const fogScore = document.getElementById('fog-score');
+      const fogMeter = document.getElementById('fog-meter');
+      const fogMeterFill = document.getElementById('fog-meter-fill');
+      const fogUpdated = document.getElementById('fog-updated');
+      const fogPreview = document.getElementById('fog-snapshot-preview');
+      let fogActive = false;
+      let fogTimer = null;
+      let fogRequest = null;
+      let fogBusy = false;
+      let previewUrl = null;
+
+      function setTab(tab) {
+        for (const item of tabs) {
+          const selected = item === tab;
+          item.setAttribute('aria-selected', String(selected));
+          item.tabIndex = selected ? 0 : -1;
+          panels.get(item.id).hidden = !selected;
+        }
+        if (tab === fogTab) activateFog();
+        else deactivateFog();
+        window.dispatchEvent(new CustomEvent('featuretabchange', { detail: { tabId: tab.id } }));
+      }
+
+      tabs.forEach((tab, index) => {
+        tab.addEventListener('click', () => setTab(tab));
+        tab.addEventListener('keydown', event => {
+          let nextIndex = index;
+          if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (index + 1) % tabs.length;
+          else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (index + tabs.length - 1) % tabs.length;
+          else if (event.key === 'Home') nextIndex = 0;
+          else if (event.key === 'End') nextIndex = tabs.length - 1;
+          else return;
+          event.preventDefault();
+          tabs[nextIndex].focus();
+          setTab(tabs[nextIndex]);
+        });
+      });
+
+      function activateFog() {
+        if (fogActive) return;
+        fogActive = true;
+        if (!fogVideo.src) fogVideo.src = fogVideo.dataset.src;
+        analyzeFog();
+        fogTimer = window.setInterval(analyzeFog, 10000);
+      }
+
+      function deactivateFog() {
+        if (!fogActive) return;
+        fogActive = false;
+        window.clearInterval(fogTimer);
+        fogTimer = null;
+        if (fogRequest) fogRequest.abort();
+        fogRequest = null;
+        if (fogVideo.src) fogVideo.removeAttribute('src');
+        fogVideo.srcdoc = '';
+      }
+
+      function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
+
+      function estimateFog(image) {
+        const width = 128;
+        const height = 72;
+        const sampleCanvas = document.createElement('canvas');
+        sampleCanvas.width = width;
+        sampleCanvas.height = height;
+        const sampleContext = sampleCanvas.getContext('2d', { willReadFrequently: true });
+        sampleContext.drawImage(image, 0, 0, width, height);
+        const pixels = sampleContext.getImageData(0, 0, width, height).data;
+        const luminance = new Float32Array(width * height);
+        let brightnessSum = 0;
+        let saturationSum = 0;
+
+        for (let i = 0, p = 0; i < pixels.length; i += 4, p += 1) {
+          const r = pixels[i];
+          const g = pixels[i + 1];
+          const b = pixels[i + 2];
+          const high = Math.max(r, g, b);
+          const low = Math.min(r, g, b);
+          const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          luminance[p] = y;
+          brightnessSum += y;
+          saturationSum += high === 0 ? 0 : ((high - low) / high) * 100;
+        }
+
+        let cellContrastSum = 0;
+        let cellCount = 0;
+        const cellWidth = 16;
+        const cellHeight = 12;
+        for (let cellY = 0; cellY < height; cellY += cellHeight) {
+          for (let cellX = 0; cellX < width; cellX += cellWidth) {
+            let sum = 0;
+            let sumSquares = 0;
+            let count = 0;
+            for (let y = cellY; y < cellY + cellHeight; y += 1) {
+              for (let x = cellX; x < cellX + cellWidth; x += 1) {
+                const value = luminance[y * width + x];
+                sum += value;
+                sumSquares += value * value;
+                count += 1;
+              }
+            }
+            const mean = sum / count;
+            cellContrastSum += Math.sqrt(Math.max(0, sumSquares / count - mean * mean));
+            cellCount += 1;
+          }
+        }
+
+        const brightness = brightnessSum / (width * height);
+        const saturation = saturationSum / (width * height);
+        const localContrast = cellContrastSum / cellCount;
+        const lowContrastScore = clamp((18 - localContrast) / 15, 0, 1) * 100;
+        const lowColorScore = clamp((24 - saturation) / 24, 0, 1) * 100;
+        const score = Math.round(clamp(lowContrastScore * 0.75 + lowColorScore * 0.25, 0, 100));
+        return { score, brightness };
+      }
+
+      function showFogResult(result) {
+        const { score, brightness } = result;
+        let label;
+        let state;
+        if (brightness < 30 || brightness > 240) {
+          label = '光線條件不佳，判讀不可靠';
+          state = 'watch';
+        } else if (score >= 65) {
+          label = '疑似起霧';
+          state = 'fog';
+        } else if (score >= 38) {
+          label = '可能有霧氣';
+          state = 'watch';
+        } else {
+          label = '未見明顯霧化';
+          state = 'clear';
+        }
+        fogVerdict.textContent = label;
+        fogVerdict.dataset.state = state;
+        fogScore.textContent = String(score);
+        fogMeterFill.style.width = `${score}%`;
+        fogMeter.setAttribute('aria-valuenow', String(score));
+      }
+
+      async function analyzeFog() {
+        if (!fogActive || fogBusy) return;
+        fogBusy = true;
+        fogRequest = new AbortController();
+        fogRefresh.disabled = true;
+        fogRefresh.textContent = '分析中…';
+        try {
+          const response = await fetch(`/api/fog-snapshot?t=${Date.now()}`, {
+            cache: 'no-store',
+            signal: fogRequest.signal
+          });
+          if (!response.ok) throw new Error(`snapshot request failed (${response.status})`);
+          const blob = await response.blob();
+          if (!fogActive) return;
+          const bitmap = await createImageBitmap(blob);
+          try {
+            showFogResult(estimateFog(bitmap));
+            if (previewUrl) URL.revokeObjectURL(previewUrl);
+            previewUrl = URL.createObjectURL(blob);
+            fogPreview.src = previewUrl;
+            fogUpdated.textContent = `快照更新於 ${new Date().toLocaleTimeString('zh-TW', { hour12: false })}`;
+          } finally {
+            bitmap.close();
+          }
+        } catch (error) {
+          if (error.name !== 'AbortError' && fogActive) {
+            fogVerdict.textContent = '無法取得即時快照';
+            fogVerdict.dataset.state = 'error';
+            fogUpdated.textContent = '請確認 Python 代理服務正在執行，再按「立即分析」';
+          }
+        } finally {
+          fogBusy = false;
+          fogRequest = null;
+          fogRefresh.disabled = false;
+          fogRefresh.textContent = '立即分析';
+        }
+      }
+
+      fogRefresh.addEventListener('click', analyzeFog);
+      window.addEventListener('beforeunload', () => {
+        deactivateFog();
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+      });
+    })();
+  </script>
+  <script>
+    (() => {
+      const tab = document.getElementById('violation-tab');
+      const video = document.getElementById('violation-video');
+      const canvas = document.getElementById('violation-canvas');
+      const context = canvas.getContext('2d');
+      const liveState = document.getElementById('violation-live-state');
+      const liveText = document.getElementById('violation-live-text');
+      const signalState = document.getElementById('signal-state');
+      const status = document.getElementById('redlight-status');
+      const signalButton = document.getElementById('set-signal-area');
+      const lineButton = document.getElementById('set-stop-line');
+      const clearButton = document.getElementById('clear-redlight-setup');
+      const monitorButton = document.getElementById('toggle-redlight-monitor');
+      const directionSelect = document.getElementById('crossing-direction');
+      const eventList = document.getElementById('redlight-event-list');
+      const eventCount = document.getElementById('redlight-event-count');
+      const storageKey = 'traffic-camera-redlight-setup-v1';
+      const sampleCanvas = document.createElement('canvas');
+      sampleCanvas.width = 48;
+      sampleCanvas.height = 48;
+      const sampleContext = sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+      let hls = null;
+      let detector = window.cameraObjectDetector || null;
+      let cameraActive = false;
+      let monitoring = false;
+      let detectionTimer = null;
+      let calibrationMode = null;
+      let pointerStart = null;
+      let lineAnchor = null;
+      let pointerCurrent = null;
+      let signalRect = null;
+      let stopLine = null;
+      let signalRed = false;
+      let redStreak = 0;
+      let clearStreak = 0;
+      let nextTrackId = 1;
+      const tracks = new Map();
+
+      function setLiveState(message, state) {
+        liveText.textContent = message;
+        liveState.dataset.state = state;
+      }
+
+      function setStatus(message) { status.textContent = message; }
+
+      function setSignalState(message, state = 'idle') {
+        signalState.textContent = message;
+        signalState.dataset.state = state;
+      }
+
+      function saveSetup() {
+        const setup = { signalRect, stopLine, direction: directionSelect.value };
+        try { localStorage.setItem(storageKey, JSON.stringify(setup)); } catch (_error) { /* Storage may be unavailable in private browsing. */ }
+      }
+
+      function loadSetup() {
+        try {
+          const setup = JSON.parse(localStorage.getItem(storageKey) || 'null');
+          if (!setup) return;
+          if (setup.signalRect && Number.isFinite(setup.signalRect.x) && Number.isFinite(setup.signalRect.y)) signalRect = setup.signalRect;
+          if (Array.isArray(setup.stopLine) && setup.stopLine.length === 2) stopLine = setup.stopLine;
+          if (['either', 'positive-to-negative', 'negative-to-positive'].includes(setup.direction)) directionSelect.value = setup.direction;
+          if (signalRect || stopLine) setStatus('已載入上次校準；請檢查號誌框與停止線是否仍對準。');
+        } catch (_error) { /* Ignore malformed saved calibration and let the user set it again. */ }
+      }
+
+      function pointFromEvent(event) {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+          y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
+        };
+      }
+
+      function setCalibrationMode(mode) {
+        stopMonitoring();
+        calibrationMode = mode;
+        pointerStart = null;
+        lineAnchor = null;
+        pointerCurrent = null;
+        canvas.classList.toggle('calibrating', Boolean(mode));
+        if (mode === 'signal') setStatus('在畫面上按住並拖曳，緊框選一顆號誌燈的燈面。');
+        else if (mode === 'line') setStatus('先點停止線一端，再點另一端；兩點會連成校準線。');
+        else setStatus('校準完成。確認號誌與停止線位置後，按「開始監測」。');
+        redraw();
+      }
+
+      function resetSignalDetection() {
+        stopMonitoring();
+        calibrationMode = null;
+        pointerStart = null;
+        lineAnchor = null;
+        pointerCurrent = null;
+        signalRect = null;
+        stopLine = null;
+        redStreak = 0;
+        clearStreak = 0;
+        signalRed = false;
+        tracks.clear();
+        try { localStorage.removeItem(storageKey); } catch (_error) { /* Storage may be unavailable. */ }
+        canvas.classList.remove('calibrating');
+        setSignalState('尚未校準');
+        setStatus('先框選號誌燈，再標記停止線與越線方向。');
+        redraw();
+      }
+
+      function setRedSignal(value) {
+        if (value === signalRed) return;
+        signalRed = value;
+        if (signalRed) setSignalState('畫面疑似紅燈', 'red');
+        else setSignalState('未確認為紅燈', 'ready');
+        redraw();
+      }
+
+      function sampleSignal() {
+        if (!signalRect || !video.videoWidth || !video.videoHeight) {
+          setSignalState(signalRect ? '等待影像' : '尚未設定號誌區域');
+          return;
+        }
+        try {
+          const sx = Math.round(signalRect.x * video.videoWidth);
+          const sy = Math.round(signalRect.y * video.videoHeight);
+          const sw = Math.max(1, Math.round(signalRect.width * video.videoWidth));
+          const sh = Math.max(1, Math.round(signalRect.height * video.videoHeight));
+          sampleContext.drawImage(video, sx, sy, sw, sh, 0, 0, sampleCanvas.width, sampleCanvas.height);
+          const pixels = sampleContext.getImageData(0, 0, sampleCanvas.width, sampleCanvas.height).data;
+          let redPixels = 0;
+          for (let i = 0; i < pixels.length; i += 4) {
+            const red = pixels[i];
+            const green = pixels[i + 1];
+            const blue = pixels[i + 2];
+            if (red > 115 && red - green > 40 && red - blue > 35 && red > green * 1.4 && red > blue * 1.25) redPixels += 1;
+          }
+          const hasRed = redPixels >= Math.max(5, Math.round(sampleCanvas.width * sampleCanvas.height * 0.003));
+          redStreak = hasRed ? redStreak + 1 : 0;
+          clearStreak = hasRed ? 0 : clearStreak + 1;
+          if (redStreak >= 2) setRedSignal(true);
+          else if (clearStreak >= 3) setRedSignal(false);
+          else if (!signalRed) setSignalState('分析號誌顏色…');
+        } catch (_error) {
+          setSignalState('影像無法供畫面分析');
+          setStatus('無法讀取直播影格；請重新連線或檢查鏡頭來源。');
+        }
+      }
+
+      function sideOfLine(point, a, b) {
+        return (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x);
+      }
+
+      function segmentsIntersect(a, b, c, d) {
+        const abC = sideOfLine(c, a, b);
+        const abD = sideOfLine(d, a, b);
+        const cdA = sideOfLine(a, c, d);
+        const cdB = sideOfLine(b, c, d);
+        return abC * abD <= 0 && cdA * cdB <= 0;
+      }
+
+      function crossingDirectionAllowed(previousSide, nextSide) {
+        const direction = previousSide > 0 ? 'positive-to-negative' : 'negative-to-positive';
+        return directionSelect.value === 'either' || directionSelect.value === direction;
+      }
+
+      function addViolation(track, detection) {
+        track.violation = true;
+        const empty = document.getElementById('redlight-empty');
+        if (empty) empty.remove();
+        const item = document.createElement('li');
+        item.className = 'redlight-event';
+        const label = { car: '汽車', motorcycle: '機車', bus: '公車', truck: '卡車' }[detection.class] || '車輛';
+        const text = document.createElement('span');
+        text.textContent = `疑似事件 · ${label} #${track.id} · 信心度 ${Math.round(detection.score * 100)}%`;
+        const time = document.createElement('time');
+        time.dateTime = new Date().toISOString();
+        time.textContent = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+        item.append(text, time);
+        eventList.prepend(item);
+        while (eventList.children.length > 10) eventList.lastElementChild.remove();
+        eventCount.textContent = `${eventList.children.length} 筆`;
+        setStatus('偵測到車輛在號誌疑似紅燈時越過停止線。');
+      }
+
+      function updateTracks(detections) {
+        const now = Date.now();
+        const used = new Set();
+        const tracked = [];
+        const frameWidth = video.videoWidth || 1;
+        const frameHeight = video.videoHeight || 1;
+        for (const detection of detections) {
+          const [x, y, width, height] = detection.bbox;
+          const point = { x: (x + width / 2) / frameWidth, y: (y + height / 2) / frameHeight };
+          let match = null;
+          let matchDistance = 0.1;
+          for (const track of tracks.values()) {
+            if (used.has(track.id) || track.class !== detection.class || now - track.lastSeen > 1400) continue;
+            const distance = Math.hypot(point.x - track.point.x, point.y - track.point.y);
+            if (distance < matchDistance) { match = track; matchDistance = distance; }
+          }
+          if (!match) {
+            match = { id: nextTrackId++, class: detection.class, point, side: stopLine ? sideOfLine(point, stopLine[0], stopLine[1]) : 0, lastSeen: now, violation: false };
+            tracks.set(match.id, match);
+          } else {
+            const previousPoint = match.point;
+            const previousSide = match.side;
+            const nextSide = stopLine ? sideOfLine(point, stopLine[0], stopLine[1]) : 0;
+            const isCrossing = stopLine && previousSide * nextSide < 0 && segmentsIntersect(previousPoint, point, stopLine[0], stopLine[1]);
+            if (isCrossing && crossingDirectionAllowed(previousSide, nextSide) && signalRed && !match.violation) addViolation(match, detection);
+            match.point = point;
+            match.side = nextSide;
+            match.lastSeen = now;
+          }
+          used.add(match.id);
+          tracked.push({ ...detection, trackId: match.id, violation: match.violation });
+        }
+        for (const [id, track] of tracks) if (now - track.lastSeen > 1800) tracks.delete(id);
+        return tracked;
+      }
+
+      function drawText(text, x, y, color, background) {
+        context.font = '600 12px Inter, "Noto Sans TC", "Microsoft JhengHei", sans-serif';
+        const width = context.measureText(text).width + 12;
+        context.fillStyle = background;
+        context.fillRect(x, y - 16, width, 21);
+        context.fillStyle = color;
+        context.fillText(text, x + 6, y - 2);
+      }
+
+      function redraw(vehicles = []) {
+        const bounds = canvas.getBoundingClientRect();
+        const ratio = Math.min(window.devicePixelRatio || 1, 2);
+        const width = Math.max(1, Math.round(bounds.width * ratio));
+        const height = Math.max(1, Math.round(bounds.height * ratio));
+        if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+        context.setTransform(ratio, 0, 0, ratio, 0, 0);
+        context.clearRect(0, 0, bounds.width, bounds.height);
+        if (!video.videoWidth || !video.videoHeight) return;
+        const scale = Math.min(bounds.width / video.videoWidth, bounds.height / video.videoHeight);
+        const offsetX = (bounds.width - video.videoWidth * scale) / 2;
+        const offsetY = (bounds.height - video.videoHeight * scale) / 2;
+        const px = point => ({ x: offsetX + point.x * video.videoWidth * scale, y: offsetY + point.y * video.videoHeight * scale });
+
+        if (signalRect) {
+          const x = offsetX + signalRect.x * video.videoWidth * scale;
+          const y = offsetY + signalRect.y * video.videoHeight * scale;
+          const w = signalRect.width * video.videoWidth * scale;
+          const h = signalRect.height * video.videoHeight * scale;
+          context.fillStyle = signalRed ? 'rgba(251, 85, 85, .18)' : 'rgba(255, 209, 102, .12)';
+          context.fillRect(x, y, w, h);
+          context.strokeStyle = signalRed ? '#fb5555' : '#ffd166';
+          context.lineWidth = 2;
+          context.strokeRect(x, y, w, h);
+          drawText('號誌分析區', x, Math.max(offsetY + 18, y), '#fff', signalRed ? 'rgba(111, 27, 35, .92)' : 'rgba(60, 49, 23, .92)');
+        }
+        if (stopLine) {
+          const a = px(stopLine[0]);
+          const b = px(stopLine[1]);
+          context.strokeStyle = '#ffd166';
+          context.lineWidth = 3;
+          context.setLineDash([9, 6]);
+          context.beginPath(); context.moveTo(a.x, a.y); context.lineTo(b.x, b.y); context.stroke();
+          context.setLineDash([]);
+          for (const [point, label] of [[a, 'A'], [b, 'B']]) {
+            context.fillStyle = '#ffd166'; context.beginPath(); context.arc(point.x, point.y, 5, 0, Math.PI * 2); context.fill();
+            drawText(label, point.x + 7, point.y - 2, '#08121d', 'rgba(255, 209, 102, .95)');
+          }
+        }
+        if (calibrationMode === 'signal' && pointerStart && pointerCurrent) {
+          const start = px(pointerStart); const end = px(pointerCurrent);
+          context.strokeStyle = '#fb7185'; context.lineWidth = 2; context.setLineDash([6, 4]);
+          context.strokeRect(start.x, start.y, end.x - start.x, end.y - start.y); context.setLineDash([]);
+        }
+        if (calibrationMode === 'line' && lineAnchor && pointerCurrent) {
+          const start = px(lineAnchor); const end = px(pointerCurrent);
+          context.strokeStyle = '#ffd166'; context.lineWidth = 3; context.setLineDash([8, 5]);
+          context.beginPath(); context.moveTo(start.x, start.y); context.lineTo(end.x, end.y); context.stroke(); context.setLineDash([]);
+        }
+        for (const vehicle of vehicles) {
+          const [x, y, w, h] = vehicle.bbox;
+          const left = offsetX + x * scale; const top = offsetY + y * scale;
+          const color = vehicle.violation ? '#fb5555' : '#7dd3fc';
+          context.strokeStyle = color; context.lineWidth = vehicle.violation ? 3 : 2;
+          context.shadowColor = 'rgba(0,0,0,.8)'; context.shadowBlur = 5;
+          context.strokeRect(left, top, w * scale, h * scale); context.shadowBlur = 0;
+          const name = { car: '汽車', motorcycle: '機車', bus: '公車', truck: '卡車' }[vehicle.class] || '車輛';
+          drawText(`${vehicle.violation ? '疑似闖紅燈' : name} #${vehicle.trackId} ${Math.round(vehicle.score * 100)}%`, left, Math.max(offsetY + 18, top), '#fff', vehicle.violation ? 'rgba(111, 27, 35, .94)' : 'rgba(9, 31, 46, .92)');
+        }
+      }
+
+      function finishSignalSelection(end) {
+        const left = Math.min(pointerStart.x, end.x);
+        const top = Math.min(pointerStart.y, end.y);
+        const width = Math.abs(pointerStart.x - end.x);
+        const height = Math.abs(pointerStart.y - end.y);
+        if (width < 0.004 || height < 0.004) {
+          setStatus('選取範圍太小，請拖曳框住燈面。');
+          return;
+        }
+        signalRect = { x: left, y: top, width, height };
+        signalRed = false; redStreak = 0; clearStreak = 0;
+        setSignalState('等待號誌分析');
+        saveSetup();
+        setCalibrationMode(null);
+      }
+
+      function handlePointerDown(event) {
+        if (!calibrationMode) return;
+        event.preventDefault();
+        const point = pointFromEvent(event);
+        if (calibrationMode === 'signal') {
+          pointerStart = point; pointerCurrent = point; canvas.setPointerCapture(event.pointerId);
+        } else if (!lineAnchor) {
+          lineAnchor = point; pointerCurrent = point; setStatus('起點 A 已設定，再點停止線另一端（B）。');
+        } else {
+          stopLine = [lineAnchor, point];
+          saveSetup();
+          setCalibrationMode(null);
+        }
+        redraw();
+      }
+
+      function handlePointerMove(event) {
+        if (!calibrationMode) return;
+        pointerCurrent = pointFromEvent(event);
+        redraw();
+      }
+
+      function handlePointerUp(event) {
+        if (calibrationMode !== 'signal' || !pointerStart) return;
+        const end = pointFromEvent(event);
+        finishSignalSelection(end);
+        pointerStart = null; pointerCurrent = null;
+        redraw();
+      }
+
+      function stopMonitoring() {
+        monitoring = false;
+        window.clearTimeout(detectionTimer);
+        detectionTimer = null;
+        monitorButton.textContent = '開始監測';
+        monitorButton.setAttribute('aria-pressed', 'false');
+        tracks.clear();
+      }
+
+      async function detectLoop() {
+        if (!monitoring || !cameraActive || !detector) return;
+        if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && !video.paused) {
+          sampleSignal();
+          try {
+            const predictions = await detector.detect(video, 50, 0.1);
+            if (!monitoring || !cameraActive) return;
+            const vehicles = predictions.filter(item => ['car', 'motorcycle', 'bus', 'truck'].includes(item.class) && item.score >= 0.3);
+            redraw(updateTracks(vehicles));
+            if (signalRed && stopLine) setStatus('號誌疑似為紅燈，正在監看車輛是否越線。');
+            else if (!signalRed && stopLine) setStatus('停止線已就緒；等待畫面確認紅燈。');
+          } catch (_error) {
+            setStatus('即時辨識暫時失敗，正在重試。');
+          }
+        }
+        if (monitoring && cameraActive) detectionTimer = window.setTimeout(detectLoop, 450);
+      }
+
+      function toggleMonitoring() {
+        if (monitoring) {
+          stopMonitoring();
+          setStatus('監測已暫停。');
+          return;
+        }
+        if (!signalRect || !stopLine) {
+          setStatus('請先完成兩項校準：框選號誌燈，再設定停止線。');
+          return;
+        }
+        if (!detector) {
+          setStatus('車輛辨識模型仍在載入，請稍後再開始。');
+          return;
+        }
+        monitoring = true;
+        tracks.clear();
+        monitorButton.textContent = '停止監測';
+        monitorButton.setAttribute('aria-pressed', 'true');
+        setStatus('監測中；只會記錄紅燈狀態下穿越校準線的車輛。');
+        detectLoop();
+      }
+
+      function connectCamera() {
+        if (!cameraActive) return;
+        setLiveState('正在連線', 'connecting');
+        if (hls) { hls.destroy(); hls = null; }
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        const streamUrl = 'https://cctvtraffic.tycg.gov.tw/hls/nvr1/camera010/live.m3u8';
+        if (window.Hls && Hls.isSupported()) {
+          hls = new Hls({ enableWorker: true, lowLatencyMode: true, maxBufferLength: 12, backBufferLength: 5 });
+          hls.loadSource(streamUrl);
+          hls.attachMedia(video);
+          hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
+          hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (!data.fatal) return;
+            setLiveState('影像串流中斷', 'error');
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+            else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+            else { hls.destroy(); hls = null; }
+          });
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          video.src = streamUrl;
+          video.load();
+          video.play().catch(() => {});
+        } else {
+          setLiveState('此瀏覽器不支援 HLS', 'error');
+        }
+      }
+
+      function deactivateCamera() {
+        stopMonitoring();
+        calibrationMode = null;
+        canvas.classList.remove('calibrating');
+        if (hls) { hls.destroy(); hls = null; }
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        cameraActive = false;
+      }
+
+      signalButton.addEventListener('click', () => setCalibrationMode('signal'));
+      lineButton.addEventListener('click', () => setCalibrationMode('line'));
+      clearButton.addEventListener('click', resetSignalDetection);
+      monitorButton.addEventListener('click', toggleMonitoring);
+      directionSelect.addEventListener('change', saveSetup);
+      document.getElementById('reconnect-violation').addEventListener('click', connectCamera);
+      canvas.addEventListener('pointerdown', handlePointerDown);
+      canvas.addEventListener('pointermove', handlePointerMove);
+      canvas.addEventListener('pointerup', handlePointerUp);
+      canvas.addEventListener('pointercancel', () => { pointerStart = null; pointerCurrent = null; redraw(); });
+      video.addEventListener('playing', () => setLiveState('即時播放中', 'live'));
+      video.addEventListener('waiting', () => setLiveState('正在載入畫面', 'connecting'));
+      video.addEventListener('error', () => setLiveState('無法載入影像', 'error'));
+      video.addEventListener('loadedmetadata', redraw);
+      window.addEventListener('resize', () => redraw());
+      window.addEventListener('camera-detector-ready', () => {
+        detector = window.cameraObjectDetector;
+        monitorButton.disabled = !detector;
+      });
+      window.addEventListener('camera-detector-error', () => {
+        monitorButton.disabled = true;
+        setStatus('車輛辨識模型載入失敗，請確認網路後重新整理。');
+      });
+      window.addEventListener('featuretabchange', event => {
+        if (event.detail.tabId === tab.id) {
+          cameraActive = true;
+          setLiveState('正在連線', 'connecting');
+          connectCamera();
+          if (window.cameraObjectDetector) {
+            detector = window.cameraObjectDetector;
+            monitorButton.disabled = false;
+          }
+        } else if (cameraActive) {
+          deactivateCamera();
+          setLiveState('等待影像', 'connecting');
+        }
+      });
+      window.addEventListener('beforeunload', deactivateCamera);
+      loadSetup();
+      if (signalRect) setSignalState('已校準 · 待監測', 'ready');
+    })();
+  </script>
+</body>
+</html>
